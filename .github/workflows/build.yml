@@ -1,0 +1,73 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tools -v
+
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Run tests
+        run: swift test --package-path Packages/TransitCore
+
+      - name: Generate the Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build for iPhone
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project Departures.xcodeproj \
+            -scheme Departures \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO
+
+      # There is no Apple account here. This placeholder signature only carries the
+      # App Group request, which the sideloading tool reads and then replaces.
+      - name: Package the .ipa
+        run: |
+          set -euo pipefail
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Departures.app Payload/
+          app=Payload/Departures.app
+          widget="$app/PlugIns/DeparturesWidget.appex"
+          codesign --force --sign - --entitlements Widget/DeparturesWidget.entitlements "$widget"
+          codesign --force --sign - --entitlements App/Departures.entitlements "$app"
+          for bundle in "$widget" "$app"; do
+            codesign -d --entitlements - --xml "$bundle" | grep -q group.uk.personal.departures
+          done
+          zip -qry Departures.ipa Payload
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Departures-ipa
+          path: Departures.ipa
+          if-no-files-found: error
+          retention-days: 14

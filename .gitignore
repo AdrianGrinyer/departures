@@ -1,0 +1,14 @@
+# Private things that must never reach the public repository
+private/
+*.env
+*.local.*
+*BRIEF*
+# Build output
+*.ipa
+*.xcodeproj/
+build/
+.build/
+DerivedData/
+Payload/
+# Python
+__pycache__/
